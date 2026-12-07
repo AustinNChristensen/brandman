@@ -3,7 +3,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from brandman import store
+import pytest
+
+from brandman import performance_planning, store
 from brandman.campaign_templates import CampaignTemplateStore
 from brandman.campaign_graph import CampaignGraphStore
 from brandman.connectors import ConnectorEvent, ConnectorKind, ConnectorResult, EventKind
@@ -14,6 +16,21 @@ from brandman.sync import SyncOrchestrator
 
 
 NOW = "2026-09-02T12:00:00+00:00"
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    """Pin "now" to NOW for paths that plan without an explicit as_of.
+
+    The fixtures are dated around NOW, so the real clock would age them past
+    the 90-day window and the test would start failing on a later date.
+    """
+    real_moment = performance_planning._moment
+    monkeypatch.setattr(
+        performance_planning, "_moment",
+        lambda value: real_moment(NOW if value is None else value),
+    )
+    monkeypatch.setattr(store, "now", lambda: NOW)
 
 
 def setup(tmp_path: Path):
@@ -192,7 +209,7 @@ def test_native_observation_wins_over_duplicate_normalized_projection(tmp_path):
     ]
 
 
-def test_source_promotion_reads_bounded_prior_without_approval_side_effects(tmp_path):
+def test_source_promotion_reads_bounded_prior_without_approval_side_effects(tmp_path, frozen_clock):
     brand, _ = setup(tmp_path)
     add_performance(brand["id"], "pricing-change", "history-1", clicks=180)
     add_performance(brand["id"], "pricing-change", "history-2", clicks=160)
@@ -241,7 +258,7 @@ def test_source_promotion_reads_bounded_prior_without_approval_side_effects(tmp_
     ) else True
 
 
-def test_guided_template_preflight_exposes_performance_but_keeps_exploration_stable(tmp_path):
+def test_guided_template_preflight_exposes_performance_but_keeps_exploration_stable(tmp_path, frozen_clock):
     brand, _ = setup(tmp_path)
     templates = CampaignTemplateStore(store.DATA_PATH)
     source_one = add_source(brand["id"], "pricing-change", "template-source-1")
@@ -277,7 +294,7 @@ def test_guided_template_preflight_exposes_performance_but_keeps_exploration_sta
     assert "no_auto_publish" in first["hard_boundaries"]
 
 
-def test_source_content_drift_withholds_an_otherwise_positive_prior(tmp_path):
+def test_source_content_drift_withholds_an_otherwise_positive_prior(tmp_path, frozen_clock):
     brand, _ = setup(tmp_path)
     add_performance(brand["id"], "pricing-change", "prior-1", clicks=180)
     add_performance(brand["id"], "pricing-change", "prior-2", clicks=160)
